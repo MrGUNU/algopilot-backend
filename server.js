@@ -1,159 +1,169 @@
-// server.js
+// IMPORTANT: Yeh line sabse upar honi chahiye taaki .env file kaam kare
+require('dotenv').config();
 
 const express = require('express');
 const cors = require('cors');
 const { createClient } = require('@supabase/supabase-js');
 const bcrypt = require('bcrypt');
+const { Resend } = require('resend');
+const Razorpay = require('razorpay');
+const crypto = require('crypto');
 
-// --- Supabase Configuration ---
-// IMPORTANT: Replace with your actual Supabase URL and Anon Key
-const SUPABASE_URL = 'https://zjrmsxckldgqpykqksgk.supabase.co'; // Step 2 se copy karein
-const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inpqcm1zeGNrbGRncXB5a3Frc2drIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTQ4ODk5NTIsImV4cCI6MjA3MDQ2NTk1Mn0.IyyRmuBUVbY1Iu6E4rSfceioKorKy04hO4yqDNqx5kg'; // Step 2 se copy karein
+// --- Configurations ---
+const SUPABASE_URL = process.env.SUPABASE_URL;
+const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY;
+const RESEND_API_KEY = process.env.RESEND_API_KEY;
+const FROM_EMAIL = process.env.FROM_EMAIL;
+const RAZORPAY_KEY_ID = process.env.RAZORPAY_KEY_ID;
+const RAZORPAY_KEY_SECRET = process.env.RAZORPAY_KEY_SECRET;
 
-// Initialize Supabase client
+// Initialize clients
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const resend = new Resend(RESEND_API_KEY);
+const razorpay = new Razorpay({
+    key_id: RAZORPAY_KEY_ID,
+    key_secret: RAZORPAY_KEY_SECRET,
+});
 
 const app = express();
-const PORT = 3001;
 
 // Middleware
-app.use(cors()); 
-app.use(express.json()); 
+app.use(cors());
+app.use(express.json());
 
 // --- API Routes ---
 
-app.get('/', (req, res) => {
-    res.send('AlgoPilot Technologies Backend with Supabase is running!');
+app.get('/api', (req, res) => {
+    res.send('TRADELOOM INOVATIONS Backend is running!');
 });
 
-/**
- * @route   POST /api/register
- * @desc    Register a new user with a hashed password
- * @access  Public
- */
+// Register Route
 app.post('/api/register', async (req, res) => {
     const { name, email, password } = req.body;
-
-    if (!name || !email || !password) {
-        return res.status(400).json({ message: 'Please enter all fields' });
-    }
+    if (!name || !email || !password) return res.status(400).json({ message: 'Please enter all fields' });
 
     try {
-        // Check if user already exists
-        let { data: existingUser } = await supabase
-            .from('users')
-            .select('email')
-            .eq('email', email)
-            .single();
+        let { data: existingUser } = await supabase.from('users').select('email').eq('email', email).single();
+        if (existingUser) return res.status(400).json({ message: 'User with this email already exists' });
 
-        if (existingUser) {
-            return res.status(400).json({ message: 'User with this email already exists' });
-        }
-
-        // Hash the password
         const salt = await bcrypt.genSalt(10);
         const hashedPassword = await bcrypt.hash(password, salt);
 
-        // Save new user with hashed password
-        const { data: newUser, error: insertError } = await supabase
-            .from('users')
-            .insert([{ name, email, password: hashedPassword }])
-            .select()
-            .single();
+        const { data: newUser, error } = await supabase.from('users').insert([{ name, email, password: hashedPassword }]).select().single();
+        if (error) throw error;
         
-        if (insertError) throw insertError;
-
-        console.log('User registered:', newUser);
-        res.status(201).json({
-            message: 'User registered successfully!',
-            user: { id: newUser.id, name: newUser.name, email: newUser.email },
-        });
-
+        res.status(201).json({ message: 'User registered successfully!', user: { id: newUser.id, name: newUser.name, email: newUser.email } });
     } catch (error) {
-        console.error("Error during registration:", error);
-        res.status(500).json({ message: error.message || "Something went wrong on the server." });
+        res.status(500).json({ message: error.message });
     }
 });
 
-/**
- * @route   POST /api/login
- * @desc    Authenticate a user by comparing hashed password
- * @access  Public
- */
+// Login Route
 app.post('/api/login', async (req, res) => {
     const { email, password } = req.body;
-
-    if (!email || !password) {
-        return res.status(400).json({ message: 'Please enter all fields' });
-    }
+    if (!email || !password) return res.status(400).json({ message: 'Please enter all fields' });
 
     try {
-        // Find user by email
-        let { data: user, error } = await supabase
-            .from('users')
-            .select('*')
-            .eq('email', email)
-            .single();
+        let { data: user, error } = await supabase.from('users').select('*').eq('email', email).single();
+        if (error || !user) return res.status(400).json({ message: 'Invalid credentials' });
 
-        if (error || !user) {
-            return res.status(400).json({ message: 'Invalid credentials' });
-        }
-
-        // Compare the provided password with the stored hash
         const isMatch = await bcrypt.compare(password, user.password);
+        if (!isMatch) return res.status(400).json({ message: 'Invalid credentials' });
 
-        if (!isMatch) {
-            return res.status(400).json({ message: 'Invalid credentials' });
-        }
-
-        console.log('User logged in:', user.email);
-        
-        res.status(200).json({
-            message: 'Login successful!',
-            user: { id: user.id, name: user.name, email: user.email },
-        });
-
+        res.status(200).json({ message: 'Login successful!', user: { id: user.id, name: user.name, email: user.email } });
     } catch (error) {
-        console.error("Error during login:", error);
-        res.status(500).json({ message: error.message || "Something went wrong on the server." });
+        res.status(500).json({ message: error.message });
     }
 });
 
-/**
- * @route   POST /api/checkout
- * @desc    Save order details to Supabase
- * @access  Public (should be Private in a real app)
- */
-app.post('/api/checkout', async (req, res) => {
-    const { product, price, billingInfo, accountCredentials } = req.body;
+// Demo Request Route
+app.post('/api/request-demo', async (req, res) => {
+    const { name, email, message } = req.body;
+    if (!name || !email) return res.status(400).json({ message: 'Name and Email are required.' });
 
-    if (!product || !price || !billingInfo || !accountCredentials) {
-        return res.status(400).json({ message: 'Missing required checkout information.' });
-    }
+    const demoId = Math.floor(100000 + Math.random() * 900000); // 6-digit random ID
+    const demoPass = crypto.randomBytes(4).toString('hex'); // 8-char random password
 
     try {
-        const { data: newOrder, error } = await supabase
-            .from('orders')
-            .insert([{ product, price, billingInfo, accountCredentials }])
-            .select()
-            .single();
-
-        if (error) throw error;
-
-        console.log('Order created with ID:', newOrder.id);
-        
-        res.status(200).json({
-            message: `Successfully processed payment for ${product}.`,
-            orderId: newOrder.id
+        // Email to User with Demo Credentials
+        await resend.emails.send({
+            from: `TRADELOOM INOVATIONS <${FROM_EMAIL}>`,
+            to: email,
+            subject: 'Your Demo Account Details!',
+            html: `<h3>Hi ${name},</h3>
+                   <p>Thank you for your interest. Here are your demo account credentials:</p>
+                   <p><strong>Login ID:</strong> ${demoId}</p>
+                   <p><strong>Password:</strong> ${demoPass}</p>
+                   <p>Our team will also get in touch with you shortly with further instructions.</p>
+                   <br><p>Best Regards,</p><p>The TRADELOOM Team</p>`
         });
-
+        res.status(200).json({ message: 'Demo request sent successfully!' });
     } catch (error) {
-        console.error("Error during checkout:", error);
-        res.status(500).json({ message: error.message || "Something went wrong on the server." });
+        res.status(500).json({ message: 'Failed to send demo request email.' });
     }
 });
 
-// --- Start the server ---
-app.listen(PORT, () => {
-    console.log(`Server is running on http://localhost:${PORT}`);
+// --- RAZORPAY PAYMENT FLOW ---
+
+// 1. Create Order
+app.post('/api/create-order', async (req, res) => {
+    const { amount, currency } = req.body;
+    const options = {
+        amount: amount * 100, // Amount in paisa
+        currency: currency || 'INR',
+        receipt: `receipt_order_${new Date().getTime()}`
+    };
+    try {
+        const order = await razorpay.orders.create(options);
+        res.json({
+            id: order.id,
+            currency: order.currency,
+            amount: order.amount,
+            keyId: RAZORPAY_KEY_ID
+        });
+    } catch (error) {
+        res.status(500).send(error);
+    }
 });
+
+// 2. Verify Payment and Save Order
+app.post('/api/verify-payment', async (req, res) => {
+    const { razorpay_order_id, razorpay_payment_id, razorpay_signature, orderDetails } = req.body;
+    
+    const body = razorpay_order_id + "|" + razorpay_payment_id;
+    const expectedSignature = crypto.createHmac('sha256', RAZORPAY_KEY_SECRET).update(body.toString()).digest('hex');
+
+    if (expectedSignature === razorpay_signature) {
+        // Payment is authentic, save the order to Supabase
+        try {
+            const { data: newOrder, error } = await supabase
+                .from('orders')
+                .insert([orderDetails])
+                .select()
+                .single();
+            if (error) throw error;
+            
+            // Send confirmation email
+            await resend.emails.send({
+                from: `TRADELOOM INOVATIONS <${FROM_EMAIL}>`,
+                to: orderDetails.billingInfo.email,
+                subject: 'Your Order is Confirmed!',
+                html: `<h3>Hi ${orderDetails.billingInfo.firstName},</h3>
+                       <p>Thank you for your purchase of ${orderDetails.product}. Your order is confirmed.</p>
+                       <p>We will set up your trading bot on the provided account credentials within 24 hours.</p>
+                       <br><p>Best Regards,</p><p>The TRADELOOM Team</p>`
+            });
+
+            res.status(200).json({ success: true, message: "Payment verified successfully", orderId: newOrder.id });
+
+        } catch (dbError) {
+            res.status(500).json({ success: false, message: "Database error: " + dbError.message });
+        }
+    } else {
+        res.status(400).json({ success: false, message: "Payment verification failed" });
+    }
+});
+
+
+// Export the app for Vercel
+module.exports = app;
